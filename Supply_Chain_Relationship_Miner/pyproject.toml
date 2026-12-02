@@ -10,6 +10,7 @@ dependencies = [
     "matplotlib>=3.11.2",
     "openai>=3.42.1",
     "pandas>=3.1.0",
+    "pydantic>=2.13",
     "requests>=2.34.2",
 ]
 

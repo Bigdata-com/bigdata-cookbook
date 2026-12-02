@@ -170,11 +170,71 @@ scratch.
 - **Search limits.** A search returns at most 1,000 chunks; the search cell reports how many
   searches were cut (6 of 826, all in news, for NVIDIA).
 
+## The agent notebook
+
+`supply_chain_agent.ipynb` follows the spec "Agentic Grounded Supply-Chain Extraction" (1 December
+2026). It runs one `gpt-6.2-sol` session per company, as the manual pilots did with Opus 5.5 and the
+Bigdata.com MCP: the model profiles the company, runs grounding searches, keeps a mind map, spends
+its search budget on topic searches and records every relationship the passages state, in the same
+conversation. The notebook checks each recorded relationship (verbatim quote in the passage, date in
+the window, an `rp_entity_id` for the counterparty) and tells the model what it accepted; the model
+withdraws those matched to the wrong entity.
+
+**Results** (simulated runs of 1 and 2 December 2026, window 2025-12-01 to 2026-12-01; model cost
+only). Precision is the share of the agent's relationships that the pilot also has (a lower bound:
+the pilots are not golden sets); recall is the share of the pilot's relationships the agent found.
+A relationship matches when the pilot has the same counterparty with the same type, by
+`rp_entity_id` or by name (all the words of one name, legal words removed, in the other). Every
+version below is scored with that rule (section 10 of the notebook rescores the saved outputs);
+stated and contextual relationships together.
+
+| Version | Searches | Boeing: pilot rows found | Boeing: precision | RavenPack: pilot rows found | RavenPack: precision | Model USD (Boeing / RavenPack) |
+|---|---|---|---|---|---|---|
+| Manual pilot (Opus 5.5 + MCP) | 21 / 30 | 127 of 127 | - | 38 of 38 | - | 3.19 research (9.15 total) / 3.94 |
+| v3: fixed filing templates (2 runs) | 25 | 56 and 60 (44%, 47%) | 74%, 77% | 13 and 12 (34%, 32%) | 68%, 67% | 0.65 / 0.27 |
+| v5: playbook, plain branch queries (2 runs) | 25 | 65 and 62 (51%, 49%) | 77%, 74% | 11 and 11 (29%) | 58%, 73% | 0.79 / 0.39 |
+| v8: hierarchical search, harvest check (1 run) | 83 / 65 | 81 (64%) | 50% | 26 (68%) | 46% | 3.12 / 1.13 |
+| **v10: v8 plus rare compaction (2 runs)** | 94 to 95 / 49 to 57 | **87 and 79 (69%, 62%)** | 51%, 49% | **23 and 24 (61%, 63%)** | 44%, 41% | 3.00 and 3.19 / 0.71 and 0.76 |
+
+Latency of v10: 11 to 12 minutes for Boeing, 4 to 5 minutes for RavenPack.
+
+**What moved recall** (v6 to v10, one company map per session):
+
+- **Searching every branch, then its subtopics.** The model maps the company into branches (type
+  and segment, input or buyer class) with subtopics (programs, product lines, buyer regions), and
+  must search every branch in news and in filings or calls (web for a private company) before any
+  single-counterparty search, then every subtopic. v5 had spent most of its 25 searches on single
+  counterparties and never searched Boeing's defense customers.
+- **A harvest check.** After each turn the notebook lists the organizations tagged in the passages
+  just read that have no finding yet; at most 5 searches run per turn.
+- **Reported suppliers and lists.** Suppliers named in reports on who benefits from the company's
+  production, and vendors in lists of competitors, are recorded as contextual findings, as the
+  pilots do.
+- **Cost.** Prompt caching per session, no repeated passages, and compaction only past 120,000
+  prompt tokens keep Boeing at the 3.19 USD cap with about 95 searches.
+
+**The 85% target is not reached.** Recall has plateaued since v8 at 62% to 72% for Boeing and 61%
+to 68% for RavenPack, and two runs of the same version differ by up to 7 points. In the last run,
+the Boeing pilot rows the agent misses are: never retrieved (17 and 22, mostly foreign defense
+buyers of single programs and smaller airlines), retrieved but not recorded (14 and 16), rejected
+for the entity id or withdrawn by the model (8 and 6), and recorded with another type (1 and 4). For
+RavenPack: 3 to 4 never retrieved (competitors found only in web articles), 4 to 5 retrieved but
+not recorded, 5 recorded with another type (the pilot calls NVIDIA, FactSet and WRDS partners; the
+agent calls them a supplier or customer), and 1 to 2 rejected. The agent also records many
+relationships the pilot lacks (169 against 127 for Boeing), so its precision against the pilot,
+about 50%, is a lower bound that needs a manual check of `output/<LABEL>_agent_only.csv`.
+
+Run it with `uv run jupyter lab` and `OPENAI_API_KEY` and `BIGDATA_API_KEY` set. The companies, the
+windows and the caps are in its parameters cell (`SC_REPLICATES=1` runs one session per company); it caches every call in `cache/agent/`, so a
+rerun costs nothing and the tables keep the figures of the first live run. Each session's full
+conversation is saved in `output/<LABEL>_session.json`.
+
 ## Files
 
 | Path | Contents |
 |---|---|
 | `supply_chain_relationships.ipynb` | the notebook |
+| `supply_chain_agent.ipynb` | the agent notebook |
 | `config/` | the search sentences, relationship rules, evidence codes and counterparty lists of the approach |
 | `pyproject.toml`, `uv.lock` | the Python environment |
 | `cache/` | written by the notebook: search results, names, publisher ranks and model answers (a rerun reuses them) |
